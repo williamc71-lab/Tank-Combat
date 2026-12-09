@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Armored Front</title>
+<style>
+:root{
+  --bg:#101713;
+  --panel:#1b241d;
+  --line:#39483a;
+  --text:#f1f0df;
+  --muted:#9ba99a;
+  --amber:#e8ad53;
+  --red:#e26a52;
+  --green:#a6c77a;
+}
+*{box-sizing:border-box}
+html,body{
+  margin:0;
+  width:100%;
+  height:100%;
+  overflow:hidden;
+  background:var(--bg);
+  color:var(--text);
+  font-family:Arial,sans-serif;
+}
+#game{
+  position:relative;
+  width:100%;
+  height:100%;
+}
+canvas{
+  display:block;
+  width:100%;
+  height:100%;
+}
+.hud{
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+}
+.panel{
+  background:#142018cc;
+  border:1px solid #82917a99;
+  padding:10px;
+  box-shadow:0 8px 25px #0008;
+}
+#topbar{
+  position:absolute;
+  top:12px;
+  left:12px;
+  right:12px;
+  display:flex;
+  justify-content:space-between;
+  gap:10px;
+}
+#title{
+  color:var(--amber);
+  font-weight:bold;
+  letter-spacing:.12em;
+}
+#status{
+  color:var(--green);
+  font-size:12px;
+
+}
