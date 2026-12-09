@@ -2092,37 +2092,42 @@ function updateCapture(dt) {
   updateTickets();
 }
 </script>
-
 <script>
 "use strict";
 
 /* =========================
-   PART 5 — Rendering, input, startup
+   PART 5 — Initialization,
+   rendering, controls
 ========================= */
 
-function clearBattle() {
+let lastFrame = performance.now();
+
+function clearBattlefield() {
   removeTank(player);
   removeTankList(allies);
   removeTankList(enemies);
 
-  bulletsData.forEach(bullet => scene.remove(bullet.mesh));
-  bulletsData.length = 0;
+  bulletsData.forEach(bullet => {
+    if (bullet.mesh) scene.remove(bullet.mesh);
+  });
 
-  particles.forEach(particle => scene.remove(particle.mesh));
-  particles.length = 0;
+  bulletsData.length = 0;
+  player = null;
+  allies = [];
+  enemies = [];
 }
 
-function resetBattle() {
-  clearBattle();
+function createBattle() {
+  clearBattlefield();
 
   const operation = operations[selectedOperation];
-  const tank = selectedVariant();
+  const selected = selectedVariant();
 
   player = initializeTank({
     x: operation.spawn.x,
     y: operation.spawn.y,
     angle: operation.spawn.angle,
-    variant: tank,
+    variant: selected,
     enemy: false
   });
 
@@ -2130,8 +2135,8 @@ function resetBattle() {
 
   allies = Array.from({ length: 4 }, (_, index) =>
     initializeTank({
-      x: operation.spawn.x + 100,
-      y: operation.spawn.y + (index - 2) * 100,
+      x: operation.spawn.x + 120,
+      y: operation.spawn.y + (index - 1.5) * 90,
       angle: operation.spawn.angle,
       variant: pantherVariant,
       enemy: false,
@@ -2154,41 +2159,61 @@ function resetBattle() {
 
   tickets.ally = gameModes[selectedMode].tickets;
   tickets.enemy = gameModes[selectedMode].tickets;
-  score = 0;
 
   points.forEach(point => {
     point.owner = null;
     point.progress = 0;
   });
 
-  $("objectives").hidden = false;
+  score = 0;
+  gameState = "playing";
+  gunnerView = false;
+  orbit.angle = 0;
+  orbit.elevation = 0;
+  keys.clear();
+  mouse.down = false;
+
   $("overlay").classList.add("hidden");
+  $("objectives").hidden = false;
   $("menu-button").disabled = false;
   $("restart-button").hidden = true;
   $("hangar-button").hidden = true;
+  $("mission-status").textContent =
+    `Engagement active · ${operation.map}`;
 
-  gameState = "playing";
   updateTickets();
   updateObjectives();
   updateModules();
+  centerAim();
+}
 
-  $("mission-status").textContent =
-    `Engagement active · ${operation.map}`;
+function endBattle(message) {
+  gameState = "ended";
+  keys.clear();
+  mouse.down = false;
+
+  $("overlay").classList.remove("hidden");
+  $("overlay-title").textContent = message;
+  $("restart-button").hidden = false;
+  $("hangar-button").hidden = false;
+  $("menu-button").disabled = true;
+  $("objectives").hidden = true;
+  $("mission-status").textContent = message;
 }
 
 function returnToHangar() {
-  clearBattle();
+  clearBattlefield();
 
-  player = null;
   gameState = "ready";
-
   $("overlay").classList.remove("hidden");
   $("overlay-title").textContent = "Hangar";
-  $("menu-button").disabled = true;
   $("restart-button").hidden = true;
   $("hangar-button").hidden = true;
+  $("menu-button").disabled = true;
   $("objectives").hidden = true;
   $("mission-status").textContent = "Awaiting deployment";
+
+  updateTickets();
 }
 
 function updateCamera() {
@@ -2199,117 +2224,139 @@ function updateCamera() {
   enemies.forEach(syncTank);
 
   const [x, z] = worldToScene(player.x, player.y);
-  const direction = player.angle + orbit.angle;
+  const angle = player.angle + orbit.angle;
 
-  const cameraX = x - Math.cos(direction) * 5.5;
-  const cameraZ = z - Math.sin(direction) * 5.5;
+  const cameraX = x - Math.cos(angle) * 5.5;
+  const cameraZ = z - Math.sin(angle) * 5.5;
 
   camera.position.set(
     cameraX,
-    elevation(cameraX, cameraZ) + 3.2 + orbit.elevation,
+    elevation(cameraX, cameraZ) + 3.1 + orbit.elevation,
     cameraZ
   );
 
   camera.lookAt(
     x + Math.cos(player.angle) * 2,
-    elevation(x, z) + 1.1,
+    elevation(x, z) + 1,
     z + Math.sin(player.angle) * 2
   );
 }
 
-function renderScene() {
-  updateCamera();
+function renderFrame() {
+  if (player) {
+    updateCamera();
+  }
+
   renderer.render(scene, camera);
 }
 
-function finishBattle(message) {
-  gameState = "ready";
-  document.body.classList.remove("in-battle");
+function updateMinimap() {
+  const map = $("minimap");
 
-  $("overlay").classList.remove("hidden");
-  $("overlay-title").textContent = message;
-  $("restart-button").hidden = false;
-  $("hangar-button").hidden = false;
-  $("menu-button").disabled = true;
-  $("mission-status").textContent = message;
-}
+  map.querySelectorAll(".map-dot").forEach(dot => dot.remove());
 
-function checkBattleEnd() {
-  if (tickets.enemy <= 0) {
-    finishBattle("Allied team wins");
-    return;
-  }
+  const units = [
+    player,
+    ...allies,
+    ...enemies
+  ].filter(unit => unit && unit.hp > 0);
 
-  if (tickets.ally <= 0) {
-    finishBattle("Enemy team wins");
-  }
+  units.forEach(unit => {
+    const dot = document.createElement("span");
+
+    dot.className = "map-dot";
+    dot.style.cssText = `
+      position:absolute;
+      width:7px;
+      height:7px;
+      border-radius:50%;
+      transform:translate(-50%,-50%);
+      left:${unit.x / MAP_WIDTH * 100}%;
+      top:${unit.y / MAP_HEIGHT * 100}%;
+      background:${unit === player
+        ? "#ffe04b"
+        : unit.enemy
+          ? "#e26a52"
+          : "#a6c77a"};
+      box-shadow:0 0 8px currentColor;
+    `;
+
+    map.appendChild(dot);
+  });
 }
 
 function gameLoop(time) {
   const delta = Math.min(
-    (time - lastTime) / 1000,
+    Math.max((time - lastFrame) / 1000, 0),
     0.05
   );
 
-  lastTime = time;
+  lastFrame = time;
 
   if (gameState === "playing") {
     updatePlayer(delta);
     updateAI(delta);
     updateBullets(delta);
     updateCapture(delta);
-    checkBattleEnd();
+
+    if (tickets.enemy <= 0) {
+      endBattle("Allied team wins");
+    } else if (tickets.ally <= 0) {
+      endBattle("Enemy team wins");
+    }
 
     if (player) {
       player.flash = Math.max(0, player.flash - delta);
       player.recoil = Math.max(0, player.recoil - delta * 3);
     }
+
+    updateMinimap();
   }
 
-  renderScene();
+  renderFrame();
   requestAnimationFrame(gameLoop);
 }
 
-/* Keyboard controls */
+/* Keyboard input */
 
 window.addEventListener("keydown", event => {
   const key = event.key.length === 1
     ? event.key.toLowerCase()
     : event.key;
 
-  if ([" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]
-    .includes(event.key)) {
+  if (
+    [" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]
+      .includes(event.key)
+  ) {
     event.preventDefault();
   }
 
-  if (key === "Escape" && gameState === "playing") {
-    $("overlay").classList.remove("hidden");
-    $("overlay-title").textContent = "Mission paused";
-    $("restart-button").hidden = false;
-    gameState = "paused";
-    return;
+  if (key === "Escape") {
+    if (gameState === "playing") {
+      gameState = "paused";
+      $("overlay").classList.remove("hidden");
+      $("overlay-title").textContent = "Mission paused";
+      $("restart-button").hidden = false;
+      return;
+    }
+
+    if (gameState === "paused") {
+      gameState = "playing";
+      $("overlay").classList.add("hidden");
+      return;
+    }
   }
 
-  if (key === "Escape" && gameState === "paused") {
-    $("overlay").classList.add("hidden");
-    gameState = "playing";
-    return;
+  if (gameState !== "playing") return;
+
+  if (key === "v") {
+    gunnerView = !gunnerView;
+    $("view-button").textContent =
+      `View: ${gunnerView ? "Gunner" : "Chase"} · V`;
   }
 
-  if (gameState === "playing") {
-    if (key === "v") {
-      gunnerView = !gunnerView;
-      $("view-button").textContent =
-        `View: ${gunnerView ? "Gunner" : "Chase"} · V`;
-    }
-
-    if (key === "b") {
-      $("scoreboard-button").textContent = "Scoreboard open · B";
-    }
-
-    if (key === "n") {
-      $("weather-button").textContent = "Weather: Clear · N";
-    }
+  if (key === "b") {
+    $("scoreboard-button").textContent = "Scoreboard · B";
   }
 
   keys.add(key);
@@ -2328,19 +2375,25 @@ window.addEventListener("blur", () => {
   mouse.down = false;
 });
 
-/* Mouse aiming and firing */
+/* Mouse input */
 
 canvas.addEventListener("pointermove", event => {
   const rect = canvas.getBoundingClientRect();
 
   mouse.x = event.clientX - rect.left;
   mouse.y = event.clientY - rect.top;
+
+  const centerX = rect.width / 2;
+  const centerY = rect.height / 2;
+
+  mouse.aim = Math.atan2(
+    mouse.y - centerY,
+    mouse.x - centerX
+  );
 });
 
 canvas.addEventListener("pointerdown", event => {
-  if (gameState !== "playing") return;
-
-  if (event.button === 0) {
+  if (gameState === "playing" && event.button === 0) {
     mouse.down = true;
   }
 });
@@ -2360,37 +2413,34 @@ canvas.addEventListener("contextmenu", event => {
 document.querySelectorAll("[data-key]").forEach(button => {
   const key = button.dataset.key;
 
-  const press = event => {
-    event.preventDefault();
-    keys.add(key);
-    button.classList.add("active");
-  };
-
   const release = event => {
     event.preventDefault();
     keys.delete(key);
     button.classList.remove("active");
   };
 
-  button.addEventListener("pointerdown", press);
+  button.addEventListener("pointerdown", event => {
+    event.preventDefault();
+
+    if (gameState !== "playing") return;
+
+    keys.add(key);
+    button.classList.add("active");
+    button.setPointerCapture?.(event.pointerId);
+  });
+
   button.addEventListener("pointerup", release);
   button.addEventListener("pointercancel", release);
-  button.addEventListener("pointerleave", release);
+  button.addEventListener("lostpointercapture", release);
 });
 
-/* UI buttons */
+/* Buttons */
 
-$("start-button").addEventListener("click", () => {
-  resetBattle();
-});
+$("start-button").addEventListener("click", createBattle);
 
-$("restart-button").addEventListener("click", () => {
-  resetBattle();
-});
+$("restart-button").addEventListener("click", createBattle);
 
-$("hangar-button").addEventListener("click", () => {
-  returnToHangar();
-});
+$("hangar-button").addEventListener("click", returnToHangar);
 
 $("menu-button").addEventListener("click", () => {
   if (gameState === "playing") {
@@ -2401,7 +2451,15 @@ $("menu-button").addEventListener("click", () => {
   }
 });
 
-/* Initialize */
+$("view-button").addEventListener("click", () => {
+  if (gameState !== "playing") return;
+
+  gunnerView = !gunnerView;
+  $("view-button").textContent =
+    `View: ${gunnerView ? "Gunner" : "Chase"} · V`;
+});
+
+/* Initial state */
 
 $("objectives").hidden = true;
 $("restart-button").hidden = true;
@@ -2411,3 +2469,13 @@ $("menu-button").disabled = true;
 updateTickets();
 requestAnimationFrame(gameLoop);
 </script>
+Also add this CSS so minimap markers display correctly:
+
+.map-dot {
+  position: absolute;
+  z-index: 2;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
