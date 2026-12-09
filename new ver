@@ -1031,3 +1031,656 @@ centerAim();
 
 console.log("Armored Front: scene initialized.");
 </script>
+
+<script>
+"use strict";
+
+/* Vehicle data */
+
+const tanks = [
+  {
+    name: "Tiger I",
+    armor: "tiger",
+    hp: 100,
+    speed: 76,
+    penetration: 165,
+    reload: 6,
+    color: "#b5a47b",
+    scale: 1,
+    description: "Heavy · 100/80/80 mm"
+  },
+  {
+    name: "Panther",
+    armor: "panther",
+    hp: 85,
+    speed: 78,
+    penetration: 130,
+    reload: 6.2,
+    color: "#b4a57e",
+    scale: 1.06,
+    description: "Medium · 100/50/35 mm"
+  },
+  {
+    name: "T-34/85",
+    armor: "t34",
+    hp: 100,
+    speed: 92,
+    penetration: 125,
+    reload: 4.8,
+    color: "#63734d",
+    scale: 0.96,
+    description: "Fast · 75/45/40 mm"
+  },
+  {
+    name: "M4 Sherman",
+    armor: "sherman",
+    hp: 80,
+    speed: 82,
+    penetration: 105,
+    reload: 4.3,
+    color: "#8a8961",
+    scale: 0.91,
+    description: "Medium · 50/30/30 mm"
+  },
+  {
+    name: "IS-2",
+    armor: "is2",
+    hp: 120,
+    speed: 64,
+    penetration: 175,
+    reload: 7.8,
+    color: "#58664a",
+    scale: 1.15,
+    description: "Heavy · 120/90/60 mm"
+  },
+  {
+    name: "Churchill VII",
+    armor: "churchill",
+    hp: 125,
+    speed: 54,
+    penetration: 110,
+    reload: 5.4,
+    color: "#65745b",
+    scale: 1.13,
+    description: "Infantry · 152/95/51 mm"
+  }
+];
+
+const skins = [
+  {
+    name: "Factory",
+    color: null,
+    dark: null,
+    light: null
+  },
+  {
+    name: "Forest",
+    color: "#4b6545",
+    dark: "#303f32",
+    light: "#809374"
+  },
+  {
+    name: "Desert",
+    color: "#b69a63",
+    dark: "#6e6045",
+    light: "#dcc696"
+  },
+  {
+    name: "Winter",
+    color: "#c4d0c7",
+    dark: "#657773",
+    light: "#edf2e8"
+  },
+  {
+    name: "Night",
+    color: "#37434a",
+    dark: "#202b30",
+    light: "#70818a"
+  }
+];
+
+const gameModes = [
+  {
+    name: "Conquest",
+    hint: "Hold A, B and C to drain enemy tickets",
+    objective: "CAPTURE A + B + C",
+    tickets: 2000,
+    killValue: 0,
+    captureRate: 5,
+    respawns: 4
+  },
+  {
+    name: "Attrition",
+    hint: "Destroy enemy tanks",
+    objective: "DESTROY ENEMY TANKS",
+    tickets: 2000,
+    killValue: 250,
+    captureRate: 0,
+    respawns: 4
+  },
+  {
+    name: "Blitz",
+    hint: "Hold point B and drain enemy tickets",
+    objective: "HOLD POINT B",
+    tickets: 1000,
+    killValue: 0,
+    captureRate: 22,
+    respawns: 2
+  }
+];
+
+const operations = [
+  {
+    name: "Iron Field",
+    map: "Highland Front",
+    spawn: { x: 850, y: 4000, angle: 0 },
+    weather: 0
+  },
+  {
+    name: "Dust Corridor",
+    map: "Sunbaked Ridge",
+    spawn: { x: 950, y: 1850, angle: 0 },
+    weather: 0
+  },
+  {
+    name: "Whiteout",
+    map: "Frozen Pass",
+    spawn: { x: 850, y: 6100, angle: 0 },
+    weather: 3
+  },
+  {
+    name: "Storm Break",
+    map: "Rainy Lowlands",
+    spawn: { x: 1300, y: 4000, angle: 0 },
+    weather: 1
+  },
+  {
+    name: "Ghost Line",
+    map: "Misty Valley",
+    spawn: { x: 850, y: 3100, angle: 0 },
+    weather: 2
+  },
+  {
+    name: "Last Bastion",
+    map: "Rocky Outpost",
+    spawn: { x: 1100, y: 5100, angle: 0 },
+    weather: 0
+  }
+];
+
+const enemyVariants = [
+  {
+    name: "M4 Sherman",
+    armor: "sherman",
+    hp: 2,
+    speed: 80,
+    penetration: 105,
+    reload: 4.2,
+    color: "#777b58",
+    scale: 0.91
+  },
+  {
+    name: "T-34/76",
+    armor: "t34",
+    hp: 3,
+    speed: 92,
+    penetration: 105,
+    reload: 4.8,
+    color: "#526443",
+    scale: 1.02
+  },
+  {
+    name: "Panther",
+    armor: "panther",
+    hp: 3,
+    speed: 72,
+    penetration: 110,
+    reload: 5.2,
+    color: "#b4a57e",
+    scale: 1.16
+  }
+];
+
+const pantherVariant = {
+  name: "Panther",
+  armor: "panther",
+  hp: 3,
+  speed: 72,
+  penetration: 110,
+  reload: 4.8,
+  color: "#b4a57e",
+  scale: 1.16
+};
+
+const moduleNames = [
+  "Commander",
+  "Gunner",
+  "Loader",
+  "Driver",
+  "Engine",
+  "Transmission",
+  "Tracks",
+  "Ammo rack",
+  "Turret ring",
+  "Gun breech"
+];
+
+const crewNames = [
+  "Commander",
+  "Gunner",
+  "Loader",
+  "Driver"
+];
+
+const armorProfiles = {
+  tiger: { front: 100, side: 80, rear: 80 },
+  panther: { front: 100, side: 50, rear: 35 },
+  t34: { front: 75, side: 45, rear: 40 },
+  sherman: { front: 50, side: 30, rear: 30 },
+  is2: { front: 120, side: 90, rear: 60 },
+  churchill: { front: 152, side: 95, rear: 51 }
+};
+
+function selectedVariant() {
+  return {
+    ...tanks[selectedTank],
+    skin: skins[selectedSkin]
+  };
+}
+
+function createModules() {
+  return Object.fromEntries(
+    moduleNames.map(name => [name, 100])
+  );
+}
+
+/* Tank model generation */
+
+function createTank(isEnemy, variant, targetScene = scene) {
+  const root = new THREE.Group();
+  const hull = new THREE.Group();
+  const turret = new THREE.Group();
+
+  root.add(hull, turret);
+  targetScene.add(root);
+
+  const skin = variant.skin || {};
+
+  const body = material(
+    isEnemy ? variant.color : skin.color || variant.color,
+    0.9
+  );
+
+  const dark = material(
+    isEnemy ? "#4d5942" : skin.dark || "#736e56",
+    1
+  );
+
+  const light = material(
+    isEnemy ? "#9a9976" : skin.light || "#d0bd91",
+    0.9
+  );
+
+  const scale = (variant.scale || 1) * (isEnemy ? 0.68 : 0.76);
+  root.scale.setScalar(scale);
+
+  createBox(
+    hull,
+    isEnemy ? 1.12 : 1.52,
+    0.38,
+    isEnemy ? 1.55 : 1.8,
+    body,
+    0,
+    0.46,
+    0
+  );
+
+  const glacis = createBox(
+    hull,
+    isEnemy ? 1.04 : 1.38,
+    0.18,
+    0.42,
+    light,
+    0,
+    0.73,
+    0.62
+  );
+
+  glacis.rotation.x = isEnemy ? -0.48 : -0.12;
+
+  for (const side of [-1, 1]) {
+    createBox(
+      hull,
+      isEnemy ? 0.2 : 0.27,
+      0.42,
+      isEnemy ? 1.73 : 1.98,
+      materials.track,
+      side * (isEnemy ? 0.65 : 0.88),
+      0.3,
+      0
+    );
+
+    const wheelCount = isEnemy ? 6 : 8;
+
+    for (let i = 0; i < wheelCount; i++) {
+      const wheel = new THREE.Mesh(
+        new THREE.CylinderGeometry(
+          isEnemy ? 0.14 : 0.17,
+          isEnemy ? 0.14 : 0.17,
+          0.07,
+          12
+        ),
+        i % 2 ? dark : body
+      );
+
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(
+        side * (isEnemy ? 0.78 : 1.02),
+        0.24,
+        (i - (wheelCount - 1) / 2) *
+          (isEnemy ? 0.245 : 0.19)
+      );
+
+      wheel.castShadow = true;
+      hull.add(wheel);
+    }
+  }
+
+  turret.position.y = isEnemy ? 0.89 : 0.94;
+
+  const turretTop = new THREE.Mesh(
+    new THREE.CylinderGeometry(
+      isEnemy ? 0.4 : 0.52,
+      isEnemy ? 0.48 : 0.57,
+      isEnemy ? 0.33 : 0.39,
+      isEnemy ? 16 : 8
+    ),
+    body
+  );
+
+  turretTop.position.y = 0.16;
+  turretTop.castShadow = true;
+  turret.add(turretTop);
+
+  createBox(
+    turret,
+    isEnemy ? 0.55 : 0.76,
+    0.13,
+    isEnemy ? 0.54 : 0.72,
+    light,
+    0,
+    0.37,
+    0
+  );
+
+  createBox(
+    turret,
+    isEnemy ? 0.38 : 0.43,
+    0.26,
+    0.15,
+    dark,
+    0,
+    0.17,
+    isEnemy ? 0.43 : 0.53
+  );
+
+  const barrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(
+      isEnemy ? 0.055 : 0.065,
+      isEnemy ? 0.078 : 0.09,
+      isEnemy ? 1.2 : 1.92,
+      12
+    ),
+    materials.metal
+  );
+
+  barrel.rotation.x = Math.PI / 2;
+  barrel.position.set(
+    0,
+    0.17,
+    isEnemy ? 1.08 : 1.53
+  );
+
+  barrel.castShadow = true;
+  turret.add(barrel);
+
+  if (!isEnemy) {
+    addVehicleDetails(hull, turret, variant, body, dark, light);
+  }
+
+  const hatch = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.17, 0.17, 0.07, 12),
+    light
+  );
+
+  hatch.position.set(-0.22, 0.46, -0.14);
+  turret.add(hatch);
+
+  root.userData = {
+    hull,
+    turret,
+    variant
+  };
+
+  return root;
+}
+
+function addVehicleDetails(hull, turret, variant, body, dark, light) {
+  switch (variant.armor) {
+    case "tiger":
+      createBox(hull, 0.48, 0.12, 0.16, materials.metal, 0, 0.8, -0.85);
+      createBox(turret, 0.25, 0.23, 0.25, body, -0.25, 0.49, -0.2);
+      break;
+
+    case "panther":
+      createBox(turret, 0.67, 0.13, 0.24, body, 0, 0.34, -0.39);
+      break;
+
+    case "t34":
+      createBox(hull, 0.72, 0.12, 0.23, body, 0, 0.82, -0.76);
+      break;
+
+    case "sherman":
+      createBox(hull, 0.72, 0.18, 0.19, body, 0, 0.77, -0.78);
+      break;
+
+    case "is2":
+      createBox(turret, 0.75, 0.2, 0.32, body, 0, 0.18, -0.41);
+      break;
+
+    case "churchill":
+      createBox(turret, 0.58, 0.12, 0.29, body, 0, 0.4, -0.31);
+      break;
+  }
+
+  createBox(
+    turret,
+    0.08,
+    0.19,
+    0.08,
+    materials.metal,
+    0.3,
+    0.47,
+    -0.18
+  );
+}
+
+/* Tank state helpers */
+
+function initializeTank({
+  x,
+  y,
+  angle = 0,
+  variant,
+  enemy = false,
+  slot = 0
+}) {
+  return {
+    x,
+    y,
+    angle,
+    turretAngle: angle,
+    hp: variant.hp,
+    speed: variant.speed,
+    variant,
+    slot,
+    enemy,
+    shotCooldown: 0,
+    recoil: 0,
+    flash: 0,
+    respawns: 4,
+    modules: createModules(),
+    mesh: createTank(enemy, variant)
+  };
+}
+
+function syncTank(tank) {
+  if (!tank || !tank.mesh) return;
+
+  const [x, z] = worldToScene(tank.x, tank.y);
+  const front = elevation(
+    x + Math.cos(tank.angle) * 1.15,
+    z + Math.sin(tank.angle) * 1.15
+  );
+
+  const back = elevation(
+    x - Math.cos(tank.angle) * 1.15,
+    z - Math.sin(tank.angle) * 1.15
+  );
+
+  tank.mesh.position.set(x, (front + back) / 2, z);
+  tank.mesh.rotation.y = Math.PI / 2 - tank.angle;
+
+  tank.mesh.userData.turret.rotation.y =
+    tank.angle - tank.turretAngle;
+
+  tank.mesh.userData.turret.position.z =
+    -(tank.recoil || 0) * 0.26;
+
+  tank.mesh.userData.turret.scale.setScalar(
+    tank.flash > 0 ? 1.025 : 1
+  );
+}
+
+function removeTank(tank) {
+  if (tank?.mesh) {
+    tank.mesh.parent?.remove(tank.mesh);
+  }
+}
+
+function removeTankList(list) {
+  list.forEach(removeTank);
+  list.length = 0;
+}
+
+/* Tank-selection UI */
+
+function renderTankOptions() {
+  $("tank-options").innerHTML = tanks.map((tank, index) => `
+    <button
+      class="option"
+      type="button"
+      data-tank="${index}"
+      aria-pressed="${index === selectedTank}">
+      <strong>${tank.name}</strong>
+      <small>
+        ${tank.description}<br>
+        AP ${tank.penetration} mm · ${tank.speed} speed
+      </small>
+    </button>
+  `).join("");
+}
+
+function renderSkinOptions() {
+  $("skin-options").innerHTML = skins.map((skin, index) => `
+    <button
+      class="option"
+      type="button"
+      data-skin="${index}"
+      aria-pressed="${index === selectedSkin}">
+      <strong>${skin.name}</strong>
+      <small>Tank finish and camouflage</small>
+    </button>
+  `).join("");
+}
+
+function renderModeOptions() {
+  $("mode-options").innerHTML = gameModes.map((mode, index) => `
+    <button
+      class="option"
+      type="button"
+      data-mode="${index}"
+      aria-pressed="${index === selectedMode}">
+      <strong>${mode.name}</strong>
+      <small>${mode.hint}</small>
+    </button>
+  `).join("");
+}
+
+function renderOperationOptions() {
+  $("operation-options").innerHTML = operations.map((operation, index) => `
+    <button
+      class="option"
+      type="button"
+      data-operation="${index}"
+      aria-pressed="${index === selectedOperation}">
+      <strong>${operation.name}</strong>
+      <small>${operation.map}</small>
+    </button>
+  `).join("");
+}
+
+function updateWeaponText() {
+  const tank = tanks[selectedTank];
+
+  $("weapon-readout").textContent =
+    `${tank.name} · AP ${tank.penetration} mm`;
+
+  $("module-title").textContent =
+    `${tank.name} · X-ray`;
+}
+
+$("tank-options").addEventListener("click", event => {
+  const button = event.target.closest("[data-tank]");
+  if (!button) return;
+
+  selectedTank = Number(button.dataset.tank);
+  renderTankOptions();
+  updateWeaponText();
+});
+
+$("skin-options").addEventListener("click", event => {
+  const button = event.target.closest("[data-skin]");
+  if (!button) return;
+
+  selectedSkin = Number(button.dataset.skin);
+  renderSkinOptions();
+});
+
+$("mode-options").addEventListener("click", event => {
+  const button = event.target.closest("[data-mode]");
+  if (!button) return;
+
+  selectedMode = Number(button.dataset.mode);
+  renderModeOptions();
+});
+
+$("operation-options").addEventListener("click", event => {
+  const button = event.target.closest("[data-operation]");
+  if (!button) return;
+
+  selectedOperation = Number(button.dataset.operation);
+  renderOperationOptions();
+});
+
+/* Initial UI */
+
+renderTankOptions();
+renderSkinOptions();
+renderModeOptions();
+renderOperationOptions();
+updateWeaponText();
+
+console.log("Armored Front: vehicle systems initialized.");
+</script>
+
