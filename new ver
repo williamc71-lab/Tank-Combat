@@ -2092,3 +2092,322 @@ function updateCapture(dt) {
   updateTickets();
 }
 </script>
+
+<script>
+"use strict";
+
+/* =========================
+   PART 5 — Rendering, input, startup
+========================= */
+
+function clearBattle() {
+  removeTank(player);
+  removeTankList(allies);
+  removeTankList(enemies);
+
+  bulletsData.forEach(bullet => scene.remove(bullet.mesh));
+  bulletsData.length = 0;
+
+  particles.forEach(particle => scene.remove(particle.mesh));
+  particles.length = 0;
+}
+
+function resetBattle() {
+  clearBattle();
+
+  const operation = operations[selectedOperation];
+  const tank = selectedVariant();
+
+  player = initializeTank({
+    x: operation.spawn.x,
+    y: operation.spawn.y,
+    angle: operation.spawn.angle,
+    variant: tank,
+    enemy: false
+  });
+
+  player.respawns = gameModes[selectedMode].respawns;
+
+  allies = Array.from({ length: 4 }, (_, index) =>
+    initializeTank({
+      x: operation.spawn.x + 100,
+      y: operation.spawn.y + (index - 2) * 100,
+      angle: operation.spawn.angle,
+      variant: pantherVariant,
+      enemy: false,
+      slot: index
+    })
+  );
+
+  enemies = Array.from({ length: 8 }, (_, index) => {
+    const spawn = SPAWNS[index];
+
+    return initializeTank({
+      x: spawn.x,
+      y: spawn.y,
+      angle: Math.PI,
+      variant: enemyVariants[index % enemyVariants.length],
+      enemy: true,
+      slot: index
+    });
+  });
+
+  tickets.ally = gameModes[selectedMode].tickets;
+  tickets.enemy = gameModes[selectedMode].tickets;
+  score = 0;
+
+  points.forEach(point => {
+    point.owner = null;
+    point.progress = 0;
+  });
+
+  $("objectives").hidden = false;
+  $("overlay").classList.add("hidden");
+  $("menu-button").disabled = false;
+  $("restart-button").hidden = true;
+  $("hangar-button").hidden = true;
+
+  gameState = "playing";
+  updateTickets();
+  updateObjectives();
+  updateModules();
+
+  $("mission-status").textContent =
+    `Engagement active · ${operation.map}`;
+}
+
+function returnToHangar() {
+  clearBattle();
+
+  player = null;
+  gameState = "ready";
+
+  $("overlay").classList.remove("hidden");
+  $("overlay-title").textContent = "Hangar";
+  $("menu-button").disabled = true;
+  $("restart-button").hidden = true;
+  $("hangar-button").hidden = true;
+  $("objectives").hidden = true;
+  $("mission-status").textContent = "Awaiting deployment";
+}
+
+function updateCamera() {
+  if (!player) return;
+
+  syncTank(player);
+  allies.forEach(syncTank);
+  enemies.forEach(syncTank);
+
+  const [x, z] = worldToScene(player.x, player.y);
+  const direction = player.angle + orbit.angle;
+
+  const cameraX = x - Math.cos(direction) * 5.5;
+  const cameraZ = z - Math.sin(direction) * 5.5;
+
+  camera.position.set(
+    cameraX,
+    elevation(cameraX, cameraZ) + 3.2 + orbit.elevation,
+    cameraZ
+  );
+
+  camera.lookAt(
+    x + Math.cos(player.angle) * 2,
+    elevation(x, z) + 1.1,
+    z + Math.sin(player.angle) * 2
+  );
+}
+
+function renderScene() {
+  updateCamera();
+  renderer.render(scene, camera);
+}
+
+function finishBattle(message) {
+  gameState = "ready";
+  document.body.classList.remove("in-battle");
+
+  $("overlay").classList.remove("hidden");
+  $("overlay-title").textContent = message;
+  $("restart-button").hidden = false;
+  $("hangar-button").hidden = false;
+  $("menu-button").disabled = true;
+  $("mission-status").textContent = message;
+}
+
+function checkBattleEnd() {
+  if (tickets.enemy <= 0) {
+    finishBattle("Allied team wins");
+    return;
+  }
+
+  if (tickets.ally <= 0) {
+    finishBattle("Enemy team wins");
+  }
+}
+
+function gameLoop(time) {
+  const delta = Math.min(
+    (time - lastTime) / 1000,
+    0.05
+  );
+
+  lastTime = time;
+
+  if (gameState === "playing") {
+    updatePlayer(delta);
+    updateAI(delta);
+    updateBullets(delta);
+    updateCapture(delta);
+    checkBattleEnd();
+
+    if (player) {
+      player.flash = Math.max(0, player.flash - delta);
+      player.recoil = Math.max(0, player.recoil - delta * 3);
+    }
+  }
+
+  renderScene();
+  requestAnimationFrame(gameLoop);
+}
+
+/* Keyboard controls */
+
+window.addEventListener("keydown", event => {
+  const key = event.key.length === 1
+    ? event.key.toLowerCase()
+    : event.key;
+
+  if ([" ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]
+    .includes(event.key)) {
+    event.preventDefault();
+  }
+
+  if (key === "Escape" && gameState === "playing") {
+    $("overlay").classList.remove("hidden");
+    $("overlay-title").textContent = "Mission paused";
+    $("restart-button").hidden = false;
+    gameState = "paused";
+    return;
+  }
+
+  if (key === "Escape" && gameState === "paused") {
+    $("overlay").classList.add("hidden");
+    gameState = "playing";
+    return;
+  }
+
+  if (gameState === "playing") {
+    if (key === "v") {
+      gunnerView = !gunnerView;
+      $("view-button").textContent =
+        `View: ${gunnerView ? "Gunner" : "Chase"} · V`;
+    }
+
+    if (key === "b") {
+      $("scoreboard-button").textContent = "Scoreboard open · B";
+    }
+
+    if (key === "n") {
+      $("weather-button").textContent = "Weather: Clear · N";
+    }
+  }
+
+  keys.add(key);
+});
+
+window.addEventListener("keyup", event => {
+  const key = event.key.length === 1
+    ? event.key.toLowerCase()
+    : event.key;
+
+  keys.delete(key);
+});
+
+window.addEventListener("blur", () => {
+  keys.clear();
+  mouse.down = false;
+});
+
+/* Mouse aiming and firing */
+
+canvas.addEventListener("pointermove", event => {
+  const rect = canvas.getBoundingClientRect();
+
+  mouse.x = event.clientX - rect.left;
+  mouse.y = event.clientY - rect.top;
+});
+
+canvas.addEventListener("pointerdown", event => {
+  if (gameState !== "playing") return;
+
+  if (event.button === 0) {
+    mouse.down = true;
+  }
+});
+
+window.addEventListener("pointerup", event => {
+  if (event.button === 0) {
+    mouse.down = false;
+  }
+});
+
+canvas.addEventListener("contextmenu", event => {
+  event.preventDefault();
+});
+
+/* Touch controls */
+
+document.querySelectorAll("[data-key]").forEach(button => {
+  const key = button.dataset.key;
+
+  const press = event => {
+    event.preventDefault();
+    keys.add(key);
+    button.classList.add("active");
+  };
+
+  const release = event => {
+    event.preventDefault();
+    keys.delete(key);
+    button.classList.remove("active");
+  };
+
+  button.addEventListener("pointerdown", press);
+  button.addEventListener("pointerup", release);
+  button.addEventListener("pointercancel", release);
+  button.addEventListener("pointerleave", release);
+});
+
+/* UI buttons */
+
+$("start-button").addEventListener("click", () => {
+  resetBattle();
+});
+
+$("restart-button").addEventListener("click", () => {
+  resetBattle();
+});
+
+$("hangar-button").addEventListener("click", () => {
+  returnToHangar();
+});
+
+$("menu-button").addEventListener("click", () => {
+  if (gameState === "playing") {
+    gameState = "paused";
+    $("overlay").classList.remove("hidden");
+    $("overlay-title").textContent = "Mission paused";
+    $("restart-button").hidden = false;
+  }
+});
+
+/* Initialize */
+
+$("objectives").hidden = true;
+$("restart-button").hidden = true;
+$("hangar-button").hidden = true;
+$("menu-button").disabled = true;
+
+updateTickets();
+requestAnimationFrame(gameLoop);
+</script>
