@@ -666,3 +666,368 @@
       <button class="fire-button" data-key="fire">FIRE</button>
     </div>
   </div>
+
+<script>
+"use strict";
+
+const $ = id => document.getElementById(id);
+const canvas = $("battlefield");
+
+const clamp = (value, min, max) =>
+  Math.max(min, Math.min(max, value));
+
+const distance = (a, b) =>
+  Math.hypot(a.x - b.x, a.y - b.y);
+
+const MAP_WIDTH = 12000;
+const MAP_HEIGHT = 8000;
+const WORLD_SCALE = 40;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color("#85938b");
+scene.fog = new THREE.FogExp2("#879387", 0.012);
+
+const camera = new THREE.PerspectiveCamera(63, 16 / 9, 0.1, 220);
+
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: "high-performance"
+});
+
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.45;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+function resizeRenderer() {
+  const rect = canvas.getBoundingClientRect();
+
+  renderer.setSize(
+    Math.max(1, rect.width),
+    Math.max(1, rect.height),
+    false
+  );
+
+  camera.aspect = rect.width / Math.max(1, rect.height);
+  camera.updateProjectionMatrix();
+}
+
+window.addEventListener("resize", resizeRenderer);
+resizeRenderer();
+
+/* Lighting */
+
+scene.add(
+  new THREE.HemisphereLight(
+    0xdce8e2,
+    0x414435,
+    2.1
+  )
+);
+
+const sun = new THREE.DirectionalLight(0xffe5b9, 2.4);
+sun.position.set(-12, 22, -15);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.left = -24;
+sun.shadow.camera.right = 24;
+sun.shadow.camera.top = 24;
+sun.shadow.camera.bottom = -24;
+scene.add(sun);
+
+/* Cached materials */
+
+const materialCache = new Map();
+
+function material(color, roughness = 1, metalness = 0) {
+  const key = `${color}|${roughness}|${metalness}`;
+
+  if (!materialCache.has(key)) {
+    materialCache.set(
+      key,
+      new THREE.MeshStandardMaterial({
+        color,
+        roughness,
+        metalness
+      })
+    );
+  }
+
+  return materialCache.get(key);
+}
+
+const materials = {
+  ground: material("#677858"),
+  groundDark: material("#535c4f"),
+  stone: material("#999788"),
+  metal: material("#343a35"),
+  track: material("#272b28"),
+  trunk: material("#514a39"),
+  leaves: material("#465e43"),
+  house: material("#a59d83"),
+  roof: material("#514b43"),
+  window: material("#657a77"),
+  amber: material("#e8ad53")
+};
+
+/* World conversion */
+
+function worldToScene(x, y) {
+  return [
+    (x - MAP_WIDTH / 2) / WORLD_SCALE,
+    (y - MAP_HEIGHT / 2) / WORLD_SCALE
+  ];
+}
+
+function sceneToWorld(x, z) {
+  return [
+    x * WORLD_SCALE + MAP_WIDTH / 2,
+    z * WORLD_SCALE + MAP_HEIGHT / 2
+  ];
+}
+
+function createBox(parent, width, height, depth, mat, x, y, z) {
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(width, height, depth),
+    mat
+  );
+
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  parent.add(mesh);
+
+  return mesh;
+}
+
+/* Deterministic pseudo-random terrain */
+
+function randomValue(a, b = 1) {
+  const value = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+  return value - Math.floor(value);
+}
+
+function smoothNoise(x, z) {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+
+  const sx = fx * fx * (3 - 2 * fx);
+  const sz = fz * fz * (3 - 2 * fz);
+
+  const sample = (a, b) => randomValue(a * 173 + b * 997, 3);
+
+  const top = sample(ix, iz) * (1 - sx) +
+    sample(ix + 1, iz) * sx;
+
+  const bottom = sample(ix, iz + 1) * (1 - sx) +
+    sample(ix + 1, iz + 1) * sx;
+
+  return top * (1 - sz) + bottom * sz;
+}
+
+const hills = Array.from({ length: 42 }, (_, index) => ({
+  x: (randomValue(index, 1) - 0.5) * 220,
+  z: (randomValue(index, 2) - 0.5) * 145,
+  radiusX: 5 + randomValue(index, 3) * 12,
+  radiusZ: 4 + randomValue(index, 4) * 10,
+  height: 1.2 + randomValue(index, 5) * 3.2,
+  angle: randomValue(index, 6) * Math.PI
+}));
+
+function elevation(x, z) {
+  let height =
+    (smoothNoise(x * 0.065, z * 0.065) - 0.5) * 2.3 +
+    (smoothNoise(x * 0.18 + 19, z * 0.18 - 7) - 0.5) * 0.9 +
+    (smoothNoise(x * 0.48 - 3, z * 0.48 + 11) - 0.5) * 0.18;
+
+  for (const hill of hills) {
+    const dx = x - hill.x;
+    const dz = z - hill.z;
+
+    const cos = Math.cos(hill.angle);
+    const sin = Math.sin(hill.angle);
+
+    const localX = (dx * cos + dz * sin) / hill.radiusX;
+    const localZ = (-dx * sin + dz * cos) / hill.radiusZ;
+
+    height += hill.height *
+      Math.exp(-1.8 * (localX * localX + localZ * localZ));
+  }
+
+  return height;
+}
+
+/* Terrain mesh */
+
+const TERRAIN_SEGMENTS_X = 160;
+const TERRAIN_SEGMENTS_Z = 110;
+
+const terrainGeometry = new THREE.PlaneGeometry(
+  MAP_WIDTH / WORLD_SCALE,
+  MAP_HEIGHT / WORLD_SCALE,
+  TERRAIN_SEGMENTS_X,
+  TERRAIN_SEGMENTS_Z
+);
+
+const terrainPositions = terrainGeometry.attributes.position;
+const terrainColors = [];
+const terrainHeights = new Float32Array(terrainPositions.count);
+
+const lowColor = new THREE.Color("#77705a");
+const midColor = new THREE.Color("#677858");
+const highColor = new THREE.Color("#92947a");
+
+for (let i = 0; i < terrainPositions.count; i++) {
+  const x = terrainPositions.getX(i);
+  const z = -terrainPositions.getY(i);
+  const height = elevation(x, z);
+
+  terrainPositions.setZ(i, height);
+  terrainHeights[i] = height;
+
+  const blend = clamp(0.48 + height * 0.065, 0, 1);
+  const color = lowColor.clone().lerp(midColor, blend);
+
+  if (height > 2.2) {
+    color.lerp(highColor, clamp((height - 2.2) * 0.14, 0, 0.5));
+  }
+
+  terrainColors.push(color.r, color.g, color.b);
+}
+
+terrainGeometry.setAttribute(
+  "color",
+  new THREE.Float32BufferAttribute(terrainColors, 3)
+);
+
+terrainGeometry.computeVertexNormals();
+
+const terrain = new THREE.Mesh(
+  terrainGeometry,
+  new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 1,
+    side: THREE.DoubleSide
+  })
+);
+
+terrain.rotation.x = -Math.PI / 2;
+terrain.position.y = -0.12;
+terrain.receiveShadow = true;
+scene.add(terrain);
+
+/* Lightweight decorative terrain */
+
+const decorationGroup = new THREE.Group();
+scene.add(decorationGroup);
+
+for (let i = 0; i < 260; i++) {
+  const x = (randomValue(i, 7) - 0.5) * 294;
+  const z = (randomValue(i, 8) - 0.5) * 194;
+  const y = elevation(x, z);
+
+  if (i % 3 === 0) {
+    const tree = new THREE.Group();
+
+    createBox(
+      tree,
+      0.14,
+      0.9,
+      0.14,
+      materials.trunk,
+      0,
+      0.45,
+      0
+    );
+
+    const crown = new THREE.Mesh(
+      new THREE.ConeGeometry(0.7, 1.8, 6),
+      materials.leaves
+    );
+
+    crown.position.y = 1.6;
+    crown.castShadow = true;
+    tree.add(crown);
+
+    tree.position.set(x, y, z);
+    decorationGroup.add(tree);
+  } else {
+    const rock = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(
+        0.12 + randomValue(i, 9) * 0.25,
+        0
+      ),
+      materials.stone
+    );
+
+    rock.scale.y = 0.45;
+    rock.position.set(x, y, z);
+    rock.castShadow = true;
+    decorationGroup.add(rock);
+  }
+}
+
+/* Game state containers used by later chunks */
+
+const keys = new Set();
+
+const mouse = {
+  x: 0,
+  y: 0,
+  pitch: 0,
+  aim: 0,
+  down: false,
+  rightDown: false,
+  lastX: null,
+  lastY: null
+};
+
+const orbit = {
+  angle: 0,
+  elevation: 0
+};
+
+let player = null;
+let allies = [];
+let enemies = [];
+let bullets = [];
+let particles = [];
+let wrecks = [];
+
+let gameState = "ready";
+let selectedTank = 0;
+let selectedSkin = 0;
+let selectedMode = 0;
+let selectedOperation = 0;
+let gunnerView = false;
+let score = 0;
+
+const points = [
+  { id: "A", x: 3500, y: 1900, owner: null, progress: 0 },
+  { id: "B", x: 6000, y: 4000, owner: null, progress: 0 },
+  { id: "C", x: 8500, y: 6100, owner: null, progress: 0 }
+];
+
+const tickets = {
+  ally: 2000,
+  enemy: 2000
+};
+
+function centerAim() {
+  const rect = canvas.getBoundingClientRect();
+
+  mouse.x = rect.width / 2;
+  mouse.y = rect.height / 2;
+  mouse.lastX = null;
+  mouse.lastY = null;
+}
+
+centerAim();
+
+console.log("Armored Front: scene initialized.");
+</script>
