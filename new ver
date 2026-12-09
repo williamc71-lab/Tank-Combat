@@ -1684,3 +1684,411 @@ updateWeaponText();
 console.log("Armored Front: vehicle systems initialized.");
 </script>
 
+<script>
+"use strict";
+
+/* =========================
+   PART 4 — Combat and AI
+========================= */
+
+const MAX_TICKETS = 2000;
+const SPAWNS = Array.from({ length: 8 }, (_, i) => ({
+  x: 10300 + (i % 3) * 420,
+  y: 700 + i * 700
+}));
+
+const bulletsData = [];
+let lastTime = performance.now();
+let spawnTimer = 0;
+
+function worldDistance(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function updateTickets() {
+  $("ally-tickets").textContent = Math.ceil(tickets.ally);
+  $("enemy-tickets").textContent = Math.ceil(tickets.enemy);
+
+  $("ally-ticket-fill").style.width =
+    `${clamp(tickets.ally / gameModes[selectedMode].tickets * 100, 0, 100)}%`;
+
+  $("enemy-ticket-fill").style.width =
+    `${clamp(tickets.enemy / gameModes[selectedMode].tickets * 100, 0, 100)}%`;
+}
+
+function addKillFeed(text, enemy = false) {
+  const entry = document.createElement("div");
+  entry.className = `kill-entry${enemy ? " enemy" : ""}`;
+  entry.textContent = text;
+
+  $("kill-feed").prepend(entry);
+
+  while ($("kill-feed").children.length > 5) {
+    $("kill-feed").lastElementChild.remove();
+  }
+}
+
+function updateModules() {
+  if (!player) return;
+
+  $("module-grid").innerHTML = moduleNames.map(name => {
+    const value = player.modules[name] ?? 100;
+    const state = value <= 0 ? "OUT" : value < 60 ? "DMG" : "OK";
+    const className =
+      value <= 0 ? "destroyed" : value < 60 ? "damaged" : "";
+
+    return `
+      <div class="module-entry ${className}">
+        <span>${name}</span>
+        <b>${state}</b>
+      </div>
+    `;
+  }).join("");
+
+  document
+    .querySelectorAll("#tank-xray [data-module]")
+    .forEach(element => {
+      const value = player.modules[element.dataset.module] ?? 100;
+
+      element.classList.toggle("damaged", value > 0 && value < 60);
+      element.classList.toggle("destroyed", value <= 0);
+    });
+}
+
+function updateObjectives() {
+  $("objective-title").textContent =
+    gameModes[selectedMode].objective;
+
+  $("lives-display").textContent =
+    `Your respawns: ${player?.respawns ?? gameModes[selectedMode].respawns}`;
+
+  points.forEach(point => {
+    const label =
+      point.owner === "ally"
+        ? "Allied"
+        : point.owner === "enemy"
+          ? "Enemy"
+          : "Neutral";
+
+    $(`point-${point.id.toLowerCase()}`).textContent =
+      `${point.id} · ${label}`;
+  });
+}
+
+function getArmorZone(target, bullet) {
+  const forwardX = Math.cos(target.angle);
+  const forwardY = Math.sin(target.angle);
+
+  const direction = Math.hypot(bullet.vx, bullet.vy) || 1;
+  const dot =
+    -(bullet.vx * forwardX + bullet.vy * forwardY) / direction;
+
+  return dot > 0.55 ? "front" : dot < -0.55 ? "rear" : "side";
+}
+
+function damageTank(target, bullet) {
+  const zone = getArmorZone(target, bullet);
+  const profile =
+    armorProfiles[target.variant.armor] || armorProfiles.tiger;
+
+  if (bullet.penetration < profile[zone]) {
+    addKillFeed(`Ricochet · ${zone} armor`);
+    return false;
+  }
+
+  const available = Object.keys(target.modules)
+    .filter(name => target.modules[name] > 0);
+
+  if (available.length) {
+    const module =
+      available[Math.floor(Math.random() * available.length)];
+
+    target.modules[module] = Math.max(
+      0,
+      target.modules[module] - 45 - Math.random() * 45
+    );
+
+    if (target === player) {
+      updateModules();
+    }
+  }
+
+  target.hp -= target === player ? 35 : 1;
+  target.flash = 0.12;
+
+  return true;
+}
+
+function spawnBullet(source, target, enemy = false) {
+  const angle = Math.atan2(target.y - source.y, target.x - source.x);
+  const speed = enemy ? 850 : 1250;
+
+  const [sx, sz] = worldToScene(source.x, source.y);
+
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.075, 8, 6),
+    material(enemy ? "#ff8464" : "#ffe4a0", 0.6)
+  );
+
+  mesh.position.set(sx, elevation(sx, sz) + 1, sz);
+  scene.add(mesh);
+
+  bulletsData.push({
+    x: source.x,
+    y: source.y,
+    vx: Math.cos(angle) * speed,
+    vy: Math.sin(angle) * speed,
+    life: 3,
+    target,
+    source,
+    enemy,
+    penetration: enemy
+      ? source.variant.penetration || 100
+      : player.variant.penetration,
+    mesh
+  });
+
+  source.shotCooldown =
+    source.variant.reload *
+    (source.modules.Loader <= 0 ? 2 : 1);
+}
+
+function fireTank(tank, enemy = false) {
+  if (!tank || tank.hp <= 0 || tank.shotCooldown > 0) return;
+  if (tank.modules.Gunner <= 0) return;
+
+  const targets = enemy
+    ? [player, ...allies]
+    : enemies;
+
+  const target = targets
+    .filter(item => item && item.hp > 0)
+    .sort((a, b) => worldDistance(a, tank) - worldDistance(b, tank))[0];
+
+  if (!target || worldDistance(tank, target) > 700) return;
+
+  tank.turretAngle = Math.atan2(
+    target.y - tank.y,
+    target.x - tank.x
+  );
+
+  spawnBullet(tank, target, enemy);
+}
+
+function destroyTank(target, team) {
+  target.hp = 0;
+  removeTank(target);
+
+  if (team === "enemy") {
+    score += 100;
+    tickets.enemy = Math.max(
+      0,
+      tickets.enemy - gameModes[selectedMode].killValue
+    );
+
+    addKillFeed(`You destroyed ${target.variant.name}`);
+  } else if (team === "ally") {
+    tickets.ally = Math.max(0, tickets.ally - 100);
+    addKillFeed("Allied tank destroyed", true);
+  } else {
+    tickets.ally = Math.max(0, tickets.ally - 250);
+    addKillFeed("Your tank was destroyed", true);
+  }
+
+  updateTickets();
+}
+
+function updateBullets(dt) {
+  for (let i = bulletsData.length - 1; i >= 0; i--) {
+    const bullet = bulletsData[i];
+
+    bullet.x += bullet.vx * dt;
+    bullet.y += bullet.vy * dt;
+    bullet.life -= dt;
+
+    const [x, z] = worldToScene(bullet.x, bullet.y);
+    bullet.mesh.position.set(
+      x,
+      elevation(x, z) + 0.8,
+      z
+    );
+
+    const hit = bullet.target &&
+      bullet.target.hp > 0 &&
+      worldDistance(bullet, bullet.target) < 28;
+
+    if (hit) {
+      const penetrated = damageTank(bullet.target, bullet);
+
+      if (penetrated && bullet.target.hp <= 0) {
+        const team =
+          bullet.target === player
+            ? "player"
+            : enemies.includes(bullet.target)
+              ? "enemy"
+              : "ally";
+
+        destroyTank(bullet.target, team);
+      }
+
+      scene.remove(bullet.mesh);
+      bulletsData.splice(i, 1);
+      continue;
+    }
+
+    if (bullet.life <= 0) {
+      scene.remove(bullet.mesh);
+      bulletsData.splice(i, 1);
+    }
+  }
+}
+
+function moveTank(tank, target, dt) {
+  if (!tank || tank.hp <= 0 || tank.modules.Driver <= 0) return;
+
+  const angle = Math.atan2(
+    target.y - tank.y,
+    target.x - tank.x
+  );
+
+  tank.angle = angle;
+
+  const speed = tank.speed * dt;
+  const nextX = tank.x + Math.cos(angle) * speed;
+  const nextY = tank.y + Math.sin(angle) * speed;
+
+  if (
+    nextX > 40 &&
+    nextX < MAP_WIDTH - 40 &&
+    nextY > 40 &&
+    nextY < MAP_HEIGHT - 40
+  ) {
+    tank.x = nextX;
+    tank.y = nextY;
+  }
+}
+
+function updateAI(dt) {
+  const objective =
+    points[selectedMode === 2 ? 1 : 0];
+
+  allies.forEach(ally => {
+    ally.shotCooldown = Math.max(0, ally.shotCooldown - dt);
+
+    const enemy = enemies
+      .filter(item => item.hp > 0)
+      .sort((a, b) => worldDistance(a, ally) - worldDistance(b, ally))[0];
+
+    if (enemy && worldDistance(ally, enemy) < 700) {
+      ally.turretAngle = Math.atan2(
+        enemy.y - ally.y,
+        enemy.x - ally.x
+      );
+
+      fireTank(ally);
+    } else {
+      moveTank(ally, objective, dt);
+    }
+  });
+
+  enemies.forEach(enemy => {
+    enemy.shotCooldown = Math.max(0, enemy.shotCooldown - dt);
+
+    const target = [player, ...allies]
+      .filter(item => item && item.hp > 0)
+      .sort((a, b) => worldDistance(a, enemy) - worldDistance(b, enemy))[0];
+
+    if (!target) return;
+
+    if (worldDistance(enemy, target) < 700) {
+      fireTank(enemy, true);
+    } else {
+      moveTank(enemy, target, dt);
+    }
+  });
+}
+
+function updatePlayer(dt) {
+  if (!player || player.hp <= 0) return;
+
+  player.shotCooldown =
+    Math.max(0, player.shotCooldown - dt);
+
+  const forward =
+    Number(keys.has("w") || keys.has("ArrowUp")) -
+    Number(keys.has("s") || keys.has("ArrowDown"));
+
+  const steering =
+    Number(keys.has("d") || keys.has("ArrowRight")) -
+    Number(keys.has("a") || keys.has("ArrowLeft"));
+
+  player.angle += steering * dt * 1.8;
+
+  const speed =
+    forward * player.speed *
+    (player.modules.Engine <= 0 ? 0.25 : 1);
+
+  player.x += Math.cos(player.angle) * speed * dt;
+  player.y += Math.sin(player.angle) * speed * dt;
+
+  player.x = clamp(player.x, 50, MAP_WIDTH - 50);
+  player.y = clamp(player.y, 50, MAP_HEIGHT - 50);
+
+  if (mouse.down || keys.has(" ") || keys.has("fire")) {
+    fireTank(player);
+  }
+}
+
+function updateCapture(dt) {
+  if (selectedMode === 1) return;
+
+  points.forEach(point => {
+    const allyPresent =
+      [player, ...allies].some(
+        tank => tank?.hp > 0 && worldDistance(tank, point) < 220
+      );
+
+    const enemyPresent =
+      enemies.some(
+        tank => tank.hp > 0 && worldDistance(tank, point) < 220
+      );
+
+    if (allyPresent && !enemyPresent) {
+      point.progress += dt;
+
+      if (point.progress >= 4) {
+        point.owner = "ally";
+        point.progress = 0;
+        addKillFeed(`Allies captured point ${point.id}`);
+      }
+    }
+
+    if (enemyPresent && !allyPresent) {
+      point.progress -= dt;
+
+      if (point.progress <= -4) {
+        point.owner = "enemy";
+        point.progress = 0;
+        addKillFeed(`Enemies captured point ${point.id}`, true);
+      }
+    }
+
+    if (point.owner === "ally") {
+      tickets.enemy = Math.max(
+        0,
+        tickets.enemy - gameModes[selectedMode].captureRate * dt
+      );
+    }
+
+    if (point.owner === "enemy") {
+      tickets.ally = Math.max(
+        0,
+        tickets.ally - gameModes[selectedMode].captureRate * dt
+      );
+    }
+  });
+
+  updateObjectives();
+  updateTickets();
+}
+</script>
