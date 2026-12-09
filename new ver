@@ -1,67 +1,668 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Armored Front</title>
-<style>
-:root{
-  --bg:#101713;
-  --panel:#1b241d;
-  --line:#39483a;
-  --text:#f1f0df;
-  --muted:#9ba99a;
-  --amber:#e8ad53;
-  --red:#e26a52;
-  --green:#a6c77a;
-}
-*{box-sizing:border-box}
-html,body{
-  margin:0;
-  width:100%;
-  height:100%;
-  overflow:hidden;
-  background:var(--bg);
-  color:var(--text);
-  font-family:Arial,sans-serif;
-}
-#game{
-  position:relative;
-  width:100%;
-  height:100%;
-}
-canvas{
-  display:block;
-  width:100%;
-  height:100%;
-}
-.hud{
-  position:absolute;
-  inset:0;
-  pointer-events:none;
-}
-.panel{
-  background:#142018cc;
-  border:1px solid #82917a99;
-  padding:10px;
-  box-shadow:0 8px 25px #0008;
-}
-#topbar{
-  position:absolute;
-  top:12px;
-  left:12px;
-  right:12px;
-  display:flex;
-  justify-content:space-between;
-  gap:10px;
-}
-#title{
-  color:var(--amber);
-  font-weight:bold;
-  letter-spacing:.12em;
-}
-#status{
-  color:var(--green);
-  font-size:12px;
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Armored Front — Tank Combat</title>
 
-}
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.min.js"></script>
+
+  <style>
+    :root {
+      --bg: #101713;
+      --panel: #142018e8;
+      --line: #71806d;
+      --text: #f1f0df;
+      --muted: #b8c2b2;
+      --amber: #e8ad53;
+      --green: #a6c77a;
+      --red: #e26a52;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, sans-serif;
+    }
+
+    button {
+      cursor: pointer;
+      font: inherit;
+    }
+
+    button:focus-visible {
+      outline: 3px solid var(--amber);
+      outline-offset: 3px;
+    }
+
+    .shell,
+    .battlefield {
+      position: relative;
+      width: 100%;
+      height: 100dvh;
+    }
+
+    #battlefield {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    .hud {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      pointer-events: none;
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid #82917a99;
+      box-shadow: 0 8px 28px #0008;
+      backdrop-filter: blur(8px);
+    }
+
+    .ticket-board {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      width: min(640px, 62vw);
+      padding: 8px;
+      transform: translateX(-50%);
+    }
+
+    .ticket {
+      padding: 7px 10px;
+      background: #243626dd;
+      border: 1px solid #a6c77a77;
+    }
+
+    .ticket.enemy {
+      background: #39251fdd;
+      border-color: #e26a5277;
+    }
+
+    .ticket-label {
+      display: flex;
+      justify-content: space-between;
+      font: 800 14px "Barlow Condensed", sans-serif;
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+
+    .ticket.enemy .ticket-label {
+      color: #ffa38e;
+    }
+
+    .ticket-track {
+      height: 8px;
+      margin-top: 6px;
+      overflow: hidden;
+      background: #0b110dcc;
+    }
+
+    .ticket-fill {
+      width: 100%;
+      height: 100%;
+      background: var(--green);
+      transition: width .25s;
+    }
+
+    .ticket.enemy .ticket-fill {
+      background: var(--red);
+    }
+
+    .status {
+      position: absolute;
+      top: 58px;
+      right: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+      color: var(--green);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 12px var(--green);
+    }
+
+    .toolbar {
+      position: absolute;
+      top: 92px;
+      right: 12px;
+      display: flex;
+      gap: 5px;
+      pointer-events: auto;
+    }
+
+    .toolbar button,
+    .menu-button,
+    .secondary {
+      padding: 7px 10px;
+      border: 1px solid #aab69a99;
+      background: #142018d9;
+      color: var(--text);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    .toolbar button:hover,
+    .menu-button:hover,
+    .secondary:hover {
+      background: #40513a;
+    }
+
+    .objectives {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      padding: 7px 9px;
+      font: 700 11px "Barlow Condensed", sans-serif;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    .objective-points {
+      display: flex;
+      gap: 10px;
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 10px;
+    }
+
+    .module-panel {
+      position: absolute;
+      top: 92px;
+      left: 12px;
+      width: 190px;
+      padding: 9px;
+      pointer-events: none;
+      font-size: 9px;
+      text-transform: uppercase;
+    }
+
+    .module-panel h2 {
+      margin: 0 0 5px;
+      color: var(--amber);
+      font: 700 15px "Barlow Condensed", sans-serif;
+      letter-spacing: .12em;
+    }
+
+    .xray {
+      display: block;
+      width: 100%;
+      height: 135px;
+      border: 1px solid #526851;
+      background: #101b16;
+    }
+
+    .module-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px 8px;
+      margin-top: 7px;
+    }
+
+    .module-entry {
+      display: flex;
+      justify-content: space-between;
+      color: var(--muted);
+    }
+
+    .module-entry b {
+      color: var(--green);
+    }
+
+    .module-entry.damaged b {
+      color: var(--amber);
+    }
+
+    .module-entry.destroyed b {
+      color: var(--red);
+    }
+
+    .reticle {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 54px;
+      height: 54px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+    }
+
+    .reticle::before,
+    .reticle::after {
+      content: "";
+      position: absolute;
+      background: #f4e4b7;
+    }
+
+    .reticle::before {
+      top: 0;
+      left: 26px;
+      width: 2px;
+      height: 10px;
+      box-shadow: 0 44px #f4e4b7;
+    }
+
+    .reticle::after {
+      top: 26px;
+      left: 0;
+      width: 10px;
+      height: 2px;
+      box-shadow: 44px 0 #f4e4b7;
+    }
+
+    .reticle i {
+      position: absolute;
+      inset: 15px;
+      border: 1px solid #f4e4b7;
+      border-radius: 50%;
+    }
+
+    .readout {
+      position: absolute;
+      bottom: 12px;
+      left: 12px;
+      text-shadow: 0 2px 4px #000;
+      font: 700 12px "Barlow Condensed", sans-serif;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+
+    .readout small {
+      display: block;
+      margin-bottom: 4px;
+      color: #e0c492;
+      font-size: 9px;
+    }
+
+    .minimap {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      width: 150px;
+      height: 150px;
+      pointer-events: none;
+      background:
+        linear-gradient(#ffffff12 1px, transparent 1px),
+        linear-gradient(90deg, #ffffff12 1px, transparent 1px),
+        #172519cc;
+      background-size: 25% 25%;
+    }
+
+    .map-label {
+      position: absolute;
+      top: 5px;
+      left: 6px;
+      color: var(--muted);
+      font-size: 8px;
+      font-weight: 800;
+      letter-spacing: .14em;
+    }
+
+    .kill-feed {
+      position: absolute;
+      top: 130px;
+      right: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      width: 180px;
+    }
+
+    .kill-entry {
+      padding: 5px 7px;
+      border-left: 3px solid var(--amber);
+      background: #142018d9;
+      font: 700 10px "Barlow Condensed", sans-serif;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+
+    .kill-entry.enemy {
+      border-color: var(--red);
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: flex;
+      align-items: flex-end;
+      padding: 24px;
+      pointer-events: auto;
+      background: linear-gradient(90deg, #0b120dcc, #0b120d66 40%, transparent);
+    }
+
+    .overlay.hidden {
+      display: none;
+    }
+
+    .overlay-card {
+      width: min(390px, 42vw);
+      max-height: 85vh;
+      overflow: auto;
+      padding: 18px;
+    }
+
+    .overlay h1 {
+      margin: 0 0 14px;
+      color: var(--amber);
+      font: 800 clamp(42px, 6vw, 76px) "Barlow Condensed", sans-serif;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+
+    .section-title {
+      display: block;
+      margin: 12px 0 6px;
+      color: var(--amber);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: .18em;
+      text-transform: uppercase;
+    }
+
+    .options {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 5px;
+    }
+
+    .option,
+    .primary {
+      padding: 9px;
+      border: 1px solid #87947a;
+      background: #172319dd;
+      color: var(--text);
+      text-align: left;
+    }
+
+    .option:hover,
+    .option[aria-pressed="true"] {
+      border-color: var(--amber);
+      background: #3c422f;
+    }
+
+    .option strong,
+    .option small {
+      display: block;
+    }
+
+    .option strong {
+      font: 700 16px "Barlow Condensed", sans-serif;
+      text-transform: uppercase;
+    }
+
+    .option small {
+      margin-top: 3px;
+      color: var(--muted);
+      font-size: 9px;
+    }
+
+    .primary {
+      width: 100%;
+      margin-top: 14px;
+      border: 0;
+      background: var(--amber);
+      color: #202419;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: .14em;
+      text-align: center;
+      text-transform: uppercase;
+    }
+
+    .primary:hover {
+      background: #ffd086;
+    }
+
+    .touch-controls {
+      position: absolute;
+      right: 10px;
+      bottom: 74px;
+      left: 10px;
+      z-index: 6;
+      display: none;
+      justify-content: space-between;
+      pointer-events: none;
+    }
+
+    .touch-controls button {
+      pointer-events: auto;
+    }
+
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 38px);
+      grid-template-rows: repeat(2, 38px);
+      gap: 4px;
+    }
+
+    .touch-button {
+      border: 1px solid #66745e;
+      border-radius: 5px;
+      background: #263326;
+      color: var(--text);
+      font-size: 18px;
+    }
+
+    .fire-button {
+      width: 72px;
+      height: 72px;
+      align-self: center;
+      border: 4px solid #c57455;
+      border-radius: 50%;
+      background: #9d4f3a;
+      color: white;
+      font: 800 17px "Barlow Condensed", sans-serif;
+    }
+
+    @media (pointer: coarse), (max-width: 720px) {
+      .touch-controls {
+        display: flex;
+      }
+
+      .ticket-board {
+        width: 64vw;
+      }
+
+      .module-panel {
+        width: 135px;
+        top: 82px;
+        left: 7px;
+        padding: 6px;
+      }
+
+      .module-panel h2 {
+        font-size: 11px;
+      }
+
+      .xray {
+        height: 90px;
+      }
+
+      .module-grid {
+        display: none;
+      }
+
+      .toolbar {
+        top: 82px;
+        right: 7px;
+      }
+
+      .toolbar button {
+        padding: 5px;
+        font-size: 8px;
+      }
+
+      .minimap {
+        width: 110px;
+        height: 110px;
+        bottom: 72px;
+      }
+
+      .overlay {
+        padding: 10px;
+      }
+
+      .overlay-card {
+        width: 48%;
+        max-height: 60vh;
+        padding: 11px;
+      }
+
+      .overlay h1 {
+        font-size: 32px;
+      }
+
+      .option strong {
+        font-size: 13px;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="shell">
+    <canvas id="battlefield" aria-label="Tank combat battlefield"></canvas>
+
+    <div class="hud">
+      <div id="ticket-board" class="ticket-board panel">
+        <div class="ticket">
+          <div class="ticket-label">
+            <span>Allies</span>
+            <span id="ally-tickets">2000</span>
+          </div>
+          <div class="ticket-track">
+            <div id="ally-ticket-fill" class="ticket-fill"></div>
+          </div>
+        </div>
+
+        <div class="ticket enemy">
+          <div class="ticket-label">
+            <span>Enemies</span>
+            <span id="enemy-tickets">2000</span>
+          </div>
+          <div class="ticket-track">
+            <div id="enemy-ticket-fill" class="ticket-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="status">
+        <span class="status-dot"></span>
+        <span id="mission-status">Awaiting deployment</span>
+        <button id="menu-button" class="menu-button" disabled>Menu · Esc</button>
+      </div>
+
+      <div class="toolbar">
+        <button id="view-button">View: Chase · V</button>
+        <button id="weather-button">Weather: Clear · N</button>
+        <button id="scoreboard-button">Scoreboard · B</button>
+      </div>
+
+      <div id="objectives" class="objectives panel" hidden>
+        <span id="objective-title">CAPTURE A + B + C</span>
+        <div class="objective-points">
+          <span id="point-a">A · Neutral</span>
+          <span id="point-b">B · Neutral</span>
+          <span id="point-c">C · Neutral</span>
+        </div>
+        <div id="lives-display">Your respawns: 4</div>
+      </div>
+
+      <section class="module-panel panel">
+        <h2 id="module-title">Tiger I · X-ray</h2>
+        <svg id="tank-xray" class="xray" viewBox="0 0 200 180">
+          <rect x="25" y="25" width="20" height="135" fill="#27392e" stroke="#9fb5a0"/>
+          <rect x="155" y="25" width="20" height="135" fill="#27392e" stroke="#9fb5a0"/>
+          <rect class="module-shape" data-module="Tracks" x="28" y="29" width="14" height="127"/>
+          <rect class="module-shape" data-module="Tracks" x="158" y="29" width="14" height="127"/>
+          <rect class="module-shape" data-module="Transmission" x="76" y="35" width="48" height="17"/>
+          <circle class="module-shape" data-module="Driver" cx="66" cy="55" r="9"/>
+          <circle class="module-shape" data-module="Commander" cx="82" cy="98" r="8"/>
+          <circle class="module-shape" data-module="Gunner" cx="119" cy="91" r="8"/>
+          <circle class="module-shape" data-module="Loader" cx="107" cy="113" r="8"/>
+          <rect class="module-shape" data-module="Ammo rack" x="50" y="82" width="19" height="29"/>
+          <rect class="module-shape" data-module="Engine" x="70" y="130" width="51" height="24"/>
+        </svg>
+        <div id="module-grid" class="module-grid"></div>
+      </section>
+
+      <div class="reticle"><i></i></div>
+
+      <div class="readout">
+        <small id="weapon-readout">Tiger I · AP 165 mm</small>
+        <span id="reload-status">Ready to fire</span>
+      </div>
+
+      <div id="kill-feed" class="kill-feed"></div>
+
+      <div id="minimap" class="minimap panel">
+        <span class="map-label">SECTOR MAP</span>
+      </div>
+    </div>
+
+    <div id="overlay" class="overlay">
+      <div class="overlay-card panel">
+        <h1 id="overlay-title">Hangar</h1>
+
+        <span class="section-title">Select tank</span>
+        <div id="tank-options" class="options"></div>
+
+        <span class="section-title">Select skin</span>
+        <div id="skin-options" class="options"></div>
+
+        <span class="section-title">Game mode</span>
+        <div id="mode-options" class="options"></div>
+
+        <span class="section-title">Operation</span>
+        <div id="operation-options" class="options"></div>
+
+        <button id="start-button" class="primary">Join operation</button>
+        <button id="restart-button" class="secondary" hidden>Restart mission</button>
+        <button id="hangar-button" class="secondary" hidden>Return to hangar</button>
+      </div>
+    </div>
+
+    <div class="touch-controls">
+      <div class="dpad">
+        <button class="touch-button" data-key="ArrowUp">↑</button>
+        <button class="touch-button" data-key="ArrowLeft">←</button>
+        <button class="touch-button" data-key="ArrowDown">↓</button>
+        <button class="touch-button" data-key="ArrowRight">→</button>
+      </div>
+      <button class="fire-button" data-key="fire">FIRE</button>
+    </div>
+  </div>
